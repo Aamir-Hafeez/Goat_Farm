@@ -73,6 +73,7 @@ db.init().then(() => {
   app.use('/api/breeds', require('./routes/breeds'));
   app.use('/api/analytics', require('./routes/analytics'));
   app.use('/api/genealogy', require('./routes/genealogy'));
+  app.use('/api/uploads', require('./routes/uploads'));
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Backend API running on port ${PORT}`);

@@ -19,3 +19,12 @@ export function fileToResizedDataUrl(file: File, maxSize = 600): Promise<string>
     reader.readAsDataURL(file);
   });
 }
+
+// Resize an image, upload it through the API (stored in R2 when configured)
+// and return the URL to save in photo_url.
+export async function fileToUploadedPhotoUrl(file: File): Promise<string> {
+  const { fetchApi } = await import('./api');
+  const dataUrl = await fileToResizedDataUrl(file);
+  const res = await fetchApi('/uploads', { method: 'POST', body: JSON.stringify({ data_url: dataUrl }) });
+  return res.data.url;
+}

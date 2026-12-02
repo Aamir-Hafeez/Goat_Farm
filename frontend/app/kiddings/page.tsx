@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Baby, Plus, Calendar as CalendarIcon } from 'lucide-react';
 import { deliveryApi, pregnancyApi, goatApi } from '@/lib/api';
-import { fileToResizedDataUrl } from '@/lib/image';
+import { fileToUploadedPhotoUrl } from '@/lib/image';
 
 export default function KiddingDeliveriesPage() {
   const [deliveries, setDeliveries] = useState<any[]>([]);
@@ -64,7 +64,7 @@ export default function KiddingDeliveriesPage() {
   const handleKidPhoto = async (idx: number, file?: File) => {
     if (!file) return;
     try {
-      const dataUrl = await fileToResizedDataUrl(file);
+      const dataUrl = await fileToUploadedPhotoUrl(file);
       setKidPhotos(prev => {
         const next = [...prev];
         next[idx] = dataUrl;

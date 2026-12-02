@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { goatApi, breedsApi, isAdmin, canEditRecord } from '@/lib/api';
 import { Plus, Search, Filter, Eye, Trash2, Edit as EditIcon, X, Stethoscope } from 'lucide-react';
 import Link from 'next/link';
-import { fileToResizedDataUrl } from '@/lib/image';
+import { fileToUploadedPhotoUrl } from '@/lib/image';
 
 const emptyForm = {
   name: '',
@@ -390,7 +390,7 @@ export default function GoatManagementPage() {
                       const file = e.target.files?.[0];
                       if (!file) return;
                       try {
-                        const dataUrl = await fileToResizedDataUrl(file);
+                        const dataUrl = await fileToUploadedPhotoUrl(file);
                         setFormData((f: any) => ({ ...f, photo_url: dataUrl }));
                       } catch (err: any) {
                         alert(err.message);
