@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Database layer for the Goat Farm Management System.
  * Uses sql.js (pure-JS WASM SQLite) — relational, no native compilation required.
  * The DB file persists on disk so data survives restarts.
@@ -9,7 +9,13 @@ const path = require('path');
 const fs = require('fs');
 const initSqlJs = require('sql.js');
 
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'goatfarm.db');
+// On Vercel (serverless) the function instance has a read-only disk except /tmp,
+// and instances are short-lived: Turso is the source of truth and every request
+// is synced against it (see sync()/flush() below).
+const SERVERLESS = !!process.env.VERCEL;
+
+const DB_PATH = process.env.DB_PATH
+  || (SERVERLESS ? '/tmp/goatfarm.db' : path.join(__dirname, 'data', 'goatfarm.db'));
 const DB_DIR = path.dirname(DB_PATH);
 
 let SQL = null;
@@ -36,33 +42,71 @@ let remoteBuffer = null;   // latest bytes waiting to be uploaded
 let remoteTimer = null;
 let remoteBusy = Promise.resolve();
 
+async function remoteVersion() {
+  const r = await remote.execute('SELECT data FROM db_snapshot WHERE id = 2');
+  return r.rows.length ? Buffer.from(r.rows[0].data).toString() : null;
+}
+
 async function remoteLoad() {
   if (!remote) return null;
   await remote.execute('CREATE TABLE IF NOT EXISTS db_snapshot (id INTEGER PRIMARY KEY, data BLOB NOT NULL)');
+  // Version first, then data: if a writer slips in between we only reload once more.
+  localVersion = await remoteVersion();
   const r = await remote.execute('SELECT data FROM db_snapshot WHERE id = 1');
   if (!r.rows.length) return null;
   return Buffer.from(r.rows[0].data);
 }
 
+// Row id=2 holds a version token that changes on every upload, so instances
+// can cheaply tell whether their in-memory copy is stale.
+let localVersion = null;
+
 function flushRemote() {
   if (!remote || !remoteBuffer) return remoteBusy;
   const buf = remoteBuffer;
   remoteBuffer = null;
-  remoteBusy = remoteBusy.then(() =>
-    remote.execute({
-      sql: 'INSERT INTO db_snapshot (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data',
-      args: [buf],
-    })
-  ).catch((e) => console.error('Remote DB save failed:', e.message));
+  const version = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  remoteBusy = remoteBusy.then(async () => {
+    await remote.batch([
+      {
+        sql: 'INSERT INTO db_snapshot (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data',
+        args: [buf],
+      },
+      {
+        sql: 'INSERT INTO db_snapshot (id, data) VALUES (2, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data',
+        args: [Buffer.from(version)],
+      },
+    ], 'write');
+    localVersion = version;
+  }).catch((e) => console.error('Remote DB save failed:', e.message));
   return remoteBusy;
 }
 
 function queueRemote(buffer) {
   if (!remote) return;
   remoteBuffer = buffer;
-  if (!remoteTimer) {
+  // Serverless: the caller awaits flush() before the response ends; a timer
+  // would never fire once the instance is frozen.
+  if (!SERVERLESS && !remoteTimer) {
     remoteTimer = setTimeout(() => { remoteTimer = null; flushRemote(); }, 1500);
   }
+}
+
+/** Serverless: reload from Turso if another instance has written since we loaded. */
+async function sync() {
+  if (!SERVERLESS || !remote || remoteBuffer) return;
+  const v = await remoteVersion();
+  if (v === localVersion) return;
+  const r = await remote.execute('SELECT data FROM db_snapshot WHERE id = 1');
+  if (!r.rows.length) return;
+  restored = Buffer.from(r.rows[0].data);
+  localVersion = v;
+  load();
+}
+
+/** Wait until pending changes are uploaded to Turso. */
+function flush() {
+  return flushRemote();
 }
 
 function save() {
@@ -87,7 +131,13 @@ function load() {
   }
 }
 
-async function init() {
+let initPromise = null;
+function init() {
+  if (!initPromise) initPromise = doInit();
+  return initPromise;
+}
+
+async function doInit() {
   SQL = await initSqlJs();
   restored = await remoteLoad();
   load();
@@ -97,6 +147,14 @@ async function init() {
   const { seedDatabase } = require('./seedData');
   db.run(schemaSql);
   seedDatabase();
+
+  if (SERVERLESS) {
+    // Only upload on cold start if schema/seed actually changed something.
+    const current = Buffer.from(db.export());
+    if (!restored || !current.equals(restored)) save();
+    return db;
+  }
+
   save();
 
   // Save periodically (every 30s) and on exit.
@@ -197,4 +255,4 @@ function transaction(fn) {
   }
 }
 
-module.exports = { init, getDb, run, get, all, exec, transaction, save };
+module.exports = { init, sync, flush, SERVERLESS, getDb, run, get, all, exec, transaction, save };
